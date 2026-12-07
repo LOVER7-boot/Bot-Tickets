@@ -37,7 +37,7 @@ async function start() {
     if(texto.startsWith('!ticket')) {
       const nombre = m.pushName || 'Usuario';
       const idTicket = Math.floor(Math.random()*1000);
-      const admin = '59163604338@s.whatsapp.net';
+      const admin = '59175144764@s.whatsapp.net';
       const grupo = await sock.groupCreate([m.key.participant, admin], `Ticket #${idTicket} - ${nombre}`);
       await sock.sendMessage(grupo.id, { text: `Hola, tu ticket #${idTicket} fue creado. Un admin te atendera. Escribe !cerrar para cerrar.` });
       await sock.sendMessage(grupoId, { text: `Listo ${nombre}, revisa tus grupos, te cree tu ticket.` });
