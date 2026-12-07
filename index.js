@@ -1,0 +1,32 @@
+const { default: makeWASocket, useMultiFileAuthState, DisconnectReason } = require('@whiskeysockets/baileys');
+const pino = require('pino');
+
+async function start() {
+  const { state, saveCreds } = await useMultiFileAuthState('auth');
+  const sock = makeWASocket({ logger: pino({level:'silent'}), printQRInTerminal: true, auth: state });
+  sock.ev.on('creds.update', saveCreds);
+  sock.ev.on('connection.update', (u) => {
+    const { connection } = u;
+    if(connection === 'open') console.log('CONECTADO!');
+  });
+  sock.ev.on('messages.upsert', async ({messages}) => {
+    const m = messages[0];
+    if(!m.message || m.key.fromMe) return;
+    const texto = m.message.conversation || m.message.extendedTextMessage?.text || '';
+    const grupoId = m.key.remoteJid;
+
+    if(texto.startsWith('!ticket')) {
+      const nombre = m.pushName || 'Usuario';
+      const idTicket = Math.floor(Math.random()*1000);
+      const admin = '59163604338@s.whatsapp.net';
+      const grupo = await sock.groupCreate([m.key.participant, admin], `Ticket #${idTicket} - ${nombre}`);
+      await sock.sendMessage(grupo.id, { text: `Hola, tu ticket #${idTicket} fue creado. Un admin te atendera. Escribe !cerrar para cerrar.` });
+      await sock.sendMessage(grupoId, { text: `Listo ${nombre}, revisa tus grupos, te cree tu ticket.` });
+    }
+    if(texto === '!cerrar') {
+      await sock.sendMessage(grupoId, { text: 'Ticket cerrado. Gracias!' });
+      setTimeout(async () => { await sock.groupLeave(grupoId); }, 5000);
+    }
+  });
+}
+start();
