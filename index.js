@@ -1,20 +1,30 @@
-const { default: makeWASocket, useMultiFileAuthState, DisconnectReason } = require('@whiskeysockets/baileys');
+const { default: makeWASocket, useMultiFileAuthState } = require('@whiskeysockets/baileys');
 const pino = require('pino');
 
 async function start() {
   const { state, saveCreds } = await useMultiFileAuthState('auth');
-  const sock = makeWASocket({ logger: pino({level:'silent'}), printQRInTerminal: true, auth: state });
+  const sock = makeWASocket({ logger: pino({level:'silent'}), auth: state });
   sock.ev.on('creds.update', saveCreds);
+
+  if (!state.creds.registered) {
+    const numeroBot = process.env.BOT_NUMBER;
+    setTimeout(async () => {
+      try {
+        const code = await sock.requestPairingCode(numeroBot);
+        console.log('TU CODIGO DE VINCULACION ES: ' + code);
+      } catch(e) { console.log('Error codigo:', e.message) }
+    }, 3000);
+  }
+
   sock.ev.on('connection.update', (u) => {
-    const { connection } = u;
-    if(connection === 'open') console.log('CONECTADO!');
+    if(u.connection === 'open') console.log('CONECTADO!');
   });
+
   sock.ev.on('messages.upsert', async ({messages}) => {
     const m = messages[0];
     if(!m.message || m.key.fromMe) return;
     const texto = m.message.conversation || m.message.extendedTextMessage?.text || '';
     const grupoId = m.key.remoteJid;
-
     if(texto.startsWith('!ticket')) {
       const nombre = m.pushName || 'Usuario';
       const idTicket = Math.floor(Math.random()*1000);
