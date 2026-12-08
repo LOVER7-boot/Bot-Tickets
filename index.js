@@ -33,15 +33,14 @@ async function start() {
 
   sock.ev.on('group-participants.update', async (u) => {
     try {
-      const adminPn = '59163604338';
-      const esAdminEntrando = u.participants.some(p => p.includes(adminPn)) || u.participantsAlt?.some(p => p.includes(adminPn));
+      const esAdminEntrando = u.participants.some(p => p.includes('59163604338')) || u.participantsAlt?.some(p => p.includes('59163604338'));
       if(u.action === 'add' && esAdminEntrando) {
         const grupoId = u.id;
-        let ticketEncontrado = null;
-        for(let id in tickets) { if(tickets[id].grupoId === grupoId) ticketEncontrado = tickets[id]; }
-        if(!ticketEncontrado) return;
+        let t = null;
+        for(let id in tickets) { if(tickets[id].grupoId === grupoId) t = tickets[id]; }
+        if(!t) return;
         await sock.groupRevokeInvite(grupoId);
-        await sock.sendMessage(grupoId, { text: `@${ticketEncontrado.numero} ya llego tu delivery, dile cual es tu pedido.`, mentions: [ticketEncontrado.jid] });
+        await sock.sendMessage(grupoId, { text: `@${t.numero} ya llego tu delivery, dile cual es tu pedido.`, mentions: [t.jid] });
       }
     } catch(e) { console.log('Error al revocar: ' + e.message); }
   });
@@ -55,7 +54,6 @@ async function start() {
       const jidAlt = m.key.remoteJidAlt || '';
       const numeroReal = (jidAlt || jidReal).split('@')[0];
       const esAdmin = jidReal.includes('59163604338') || jidAlt.includes('59163604338');
-      const grupoId = jidReal;
       const admin = '59163604338@s.whatsapp.net';
 
       if(texto.startsWith('!ticket') && !esAdmin) {
@@ -65,20 +63,9 @@ async function start() {
         if(motivoTexto.includes('delivery')) motivo = 'Quiere hacer un pedido de DELIVERY, si estas disponible escribeme.';
         if(motivoTexto && !motivoTexto.includes('delivery')) motivo = motivoTexto;
         const idTicket = contador++;
-        try {
-          const grupo = await sock.groupCreate(`Ticket #${idTicket} - ${nombre}`, [jidReal]);
-          const invite = await sock.groupInviteCode(grupo.id);
-          const link = 'https://chat.whatsapp.com/' + invite;
-          tickets[idTicket] = { jid: jidReal, nombre: nombre, numero: numeroReal, grupoId: grupo.id, link: link };
-          await sock.sendMessage(grupo.id, { text: `Hola ${nombre}, tu ticket #${idTicket} fue creado.\n\nVe pensando en tu pedido mientras llega el que te atendera. En un momento entra a atenderte.` });
-          await sock.sendMessage(admin, { text: `🚨 NUEVO TICKET #${idTicket}\nCliente: ${nombre}\nNumero: ${numeroReal}\nMotivo: ${motivo}\n\nPara atenderlo, solo escribe:\n!responder ${idTicket}` });
-          await sock.sendMessage(grupoId, { text: `Listo ${nombre}, tu ticket #${idTicket} fue creado. Revisa tus grupos, ve pensando en tu pedido mientras llega el que te atendera.` });
-        } catch(e) {
-          console.log('No se pudo crear grupo: ' + e.message);
-          tickets[idTicket] = { jid: jidReal, nombre: nombre, numero: numeroReal, grupoId: null };
-          await sock.sendMessage(admin, { text: `🚨 NUEVO TICKET #${idTicket}\nCliente: ${nombre}\nNumero: ${numeroReal}\nMotivo: ${motivo}\n\nPara atenderlo, solo escribe:\n!responder ${idTicket}` });
-          await sock.sendMessage(grupoId, { text: `Listo ${nombre}, tu ticket #${idTicket} fue creado. Ve pensando en tu pedido mientras llega el que te atendera.` });
-        }
+        tickets[idTicket] = { jid: jidReal, nombre: nombre, numero: numeroReal, grupoId: null };
+        await sock.sendMessage(admin, { text: `🚨 NUEVO TICKET #${idTicket}\nCliente: ${nombre}\nNumero: ${numeroReal}\nMotivo: ${motivo}\n\nPara crear el grupo y atenderlo, solo escribe:\n!responder ${idTicket}` });
+        await sock.sendMessage(jidReal, { text: `Listo ${nombre}, tu ticket #${idTicket} fue creado. Ve pensando en tu pedido mientras llega el que te atendera.` });
       }
 
       if(texto.startsWith('!responder') && esAdmin) {
@@ -86,15 +73,24 @@ async function start() {
         const id = partes[1];
         const ticket = tickets[id];
         if(!ticket) {
-          await sock.sendMessage(grupoId, { text: `No encontre el ticket #${id}.` });
+          await sock.sendMessage(jidReal, { text: `No encontre el ticket #${id}.` });
           return;
         }
-        if(ticket.grupoId) {
-          await sock.sendMessage(grupoId, { text: `Ticket #${id} - ${ticket.nombre}\nCliente: ${ticket.nombre}\nNumero: ${ticket.numero}\nEntra con este link, solo sirve 1 vez:\n${ticket.link}` });
-          await sock.sendMessage(ticket.grupoId, { text: `El delivery ya viene en camino para atenderte, ${ticket.nombre}. Ve pensando en tu pedido.` });
-        } else {
+        const adminJidReal = jidReal;
+        try {
+          console.log('Creando grupo con cliente: ' + ticket.jid + ' y admin: ' + adminJidReal);
+          const grupo = await sock.groupCreate(`Ticket #${id} - ${ticket.nombre}`, [ticket.jid, adminJidReal]);
+          tickets[id].grupoId = grupo.id;
+          const invite = await sock.groupInviteCode(grupo.id);
+          const link = 'https://chat.whatsapp.com/' + invite;
+          tickets[id].link = link;
+          await sock.sendMessage(grupo.id, { text: `Hola ${ticket.nombre}, tu ticket #${id} fue creado.\n\nVe pensando en tu pedido mientras llega el que te atendera.` });
+          await sock.sendMessage(jidReal, { text: `Grupo creado para Ticket #${id} - ${ticket.nombre}\nCliente: ${ticket.nombre}\nNumero: ${ticket.numero}\nYa estas dentro del grupo, entra a atenderlo.` });
+          await sock.sendMessage(ticket.jid, { text: `Listo ${ticket.nombre}, ya te cree tu grupo de ticket. Revisa tus grupos.` });
+        } catch(e) {
+          console.log('Fallo crear grupo al responder: ' + e.message);
+          await sock.sendMessage(jidReal, { text: `No pude crear el grupo automaticamente (${e.message}). Crea el grupo manual con ${ticket.nombre} (${ticket.numero}) y agregame a mi.` });
           await sock.sendMessage(ticket.jid, { text: `Hola ${ticket.nombre}, ya llego tu delivery, dile cual es tu pedido.` });
-          await sock.sendMessage(grupoId, { text: `Ya le avise a ${ticket.nombre} (Ticket #${id}) que ya llegaste.` });
         }
       }
     } catch(e) {
