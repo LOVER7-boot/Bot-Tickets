@@ -10,39 +10,13 @@ function saludoSegunHora() {
   return 'Buenas noches';
 }
 
-// === FUNCION NUEVA PARA BOTONES QUE SI APARECEN ===
-async function enviarBotones(sock, jid, texto, botones, footer = 'Delivery Bot') {
-  // botones = [{id: 'si_delivery', texto: 'Sí ✅'}]
-  const listaBotones = botones.map(b => ({
-    name: 'quick_reply',
-    buttonParamsJson: JSON.stringify({ display_text: b.texto, id: b.id })
-  }));
-  await sock.sendMessage(jid, {
-    viewOnceMessage: {
-      message: {
-        interactiveMessage: {
-          body: { text: texto },
-          footer: { text: footer },
-          header: { title: 'Delivery Bot', hasMediaAttachment: false },
-          nativeFlowMessage: { buttons: listaBotones }
-        }
-      }
-    }
-  });
-}
-
 async function enviarPreguntaDelivery(sock, jid) {
   const saludo = saludoSegunHora();
-  await enviarBotones(sock, jid, `${saludo} 👋\n¿Necesitas delivery?`, [
-    { id: 'si_delivery', texto: 'Sí ✅' },
-    { id: 'no_delivery', texto: 'No ❌' }
-  ]);
+  await sock.sendMessage(jid, { text: `${saludo} 👋\n¿Necesitas delivery?\n\nResponde:\n*1* - Para SÍ ✅\n*2* - Para NO ❌` });
 }
 
 async function enviarBotonAhoraNecesito(sock, jid) {
-  await enviarBotones(sock, jid, `Dale, tranquilo. Si en algún momento necesitas, dimelo aquí 👇`, [
-    { id: 'ahora_necesito', texto: 'Ahora necesito un delivery 🛵' }
-  ]);
+  await sock.sendMessage(jid, { text: `Dale, tranquilo. Si en algún momento necesitas, dimelo aquí 👇\n\nResponde *3* cuando necesites un delivery 🛵` });
 }
 
 async function cerrarTicketDefinitivo(sock, grupoId, idTicket, adminPn) {
@@ -69,15 +43,14 @@ async function meterAdminAlGrupo(sock, grupoId, ticket, adminPn, adminJid) {
     await sock.groupParticipantsUpdate(grupoId, [adminPn], 'add');
     await sock.groupParticipantsUpdate(grupoId, [adminPn], 'promote');
     await sock.sendMessage(grupoId, { text: `@${ticket.numero} ya llego tu delivery, dile cual es tu pedido.`, mentions: [ticket.jid] });
-    await enviarBotones(sock, grupoId, `Si no quisiste abrir ticket, puedes cerrarlo aquí 👇`, [
-      { id: `cerrar_inicio_${ticket.id}`, texto: '❌ Cerrar ticket' }
-    ]);
+    await sock.sendMessage(grupoId, { text: `Si no quisiste abrir ticket, puedes cerrarlo aquí 👇\n\nResponde *0* para Cerrar ticket ❌` });
     let linkGrupo = '';
     try {
       const invite = await sock.groupInviteCode(grupoId);
       linkGrupo = `https://chat.whatsapp.com/${invite}`;
     } catch(e) { linkGrupo = 'Busca el grupo Ticket #' + ticket.id; }
-    await sock.sendMessage(adminJid, { text: `✅ Aceptaste el Ticket #${ticket.id} - ${ticket.nombre}\nYa te meti al grupo y te puse como ADMIN.\n\nEntra directo aquí:\n${linkGrupo}` });
+    // A ADMIN SOLO LE LLEGA ESTO, SIN LINK TODAVIA? NO, AQUI SI LE MANDAMOS LINK PORQUE YA ACEPTO
+    await sock.sendMessage(adminJid, { text: `✅ Aceptaste el Ticket #${ticket.id} - ${ticket.nombre}\nYa te meti al grupo y te puse como ADMIN.\n\nEntra directo aquí:\n${linkGrupo}\n\nSi quieres atender otro, responde *1* al ticket que te llegue.` });
   } catch(e) {
     try {
       const invite = await sock.groupInviteCode(grupoId);
@@ -92,9 +65,10 @@ async function crearTicket(sock, jidLid, jidPn, nombre, numeroReal, adminPn) {
     const grupo = await sock.groupCreate(`Ticket #${idTicket} - ${nombre}`, [jidPn]);
     tickets[idTicket] = { id: idTicket, jid: jidLid, jidPn: jidPn, nombre: nombre, numero: numeroReal, grupoId: grupo.id };
     await sock.sendMessage(grupo.id, { text: `Hola ${nombre}, tu ticket #${idTicket} fue creado.\n\nVe pensando en tu pedido mientras llega el que te atendera.` });
-    await enviarBotones(sock, adminPn, `🚨 NUEVO TICKET #${idTicket}\nCliente: ${nombre}\nNumero: ${numeroReal}\nMotivo: Quiere hacer un pedido de DELIVERY.\n\n¿Quieres atenderlo?`, [
-      { id: `responder_${idTicket}`, texto: `🛵 Agarrar pedido - ${nombre}` }
-    ]);
+    // A ADMIN: SIN LINK, SOLO TEXTO CON OPCION 1
+    await sock.sendMessage(adminPn, { text: `🚨 NUEVO TICKET #${idTicket}\nCliente: ${nombre}\nNumero: ${numeroReal}\nMotivo: Quiere hacer un pedido de DELIVERY.\n\n¿Quieres atenderlo?\nResponde *1* para Agarrar pedido - ${nombre}\nO escribe !responder ${idTicket}` });
+    // Guardamos cual es el ultimo ticket pendiente para el admin
+    tickets[idTicket].pendienteAdmin = true;
     await sock.sendMessage(jidLid, { text: `Listo ${nombre}, tu ticket #${idTicket} fue creado. Revisa tus grupos, ve pensando en tu pedido mientras llega el que te atendera.` });
   } catch(e) {
     tickets[idTicket] = { id: idTicket, jid: jidLid, jidPn: jidPn, nombre: nombre, numero: numeroReal, grupoId: null };
@@ -121,20 +95,7 @@ async function start() {
     try {
       const m = messages[0];
       if(!m.message || m.key.fromMe) return;
-      const texto = m.message.conversation || m.message.extendedTextMessage?.text || m.message.interactiveResponseMessage?.body?.text || '';
-
-      // === DETECTAR BOTON NUEVO ===
-      let botonId = m.message.buttonsResponseMessage?.selectedButtonId || m.message.templateButtonReplyMessage?.selectedId || null;
-      // Formato nuevo: viene en nativeFlowResponseMessage
-      if(m.message.interactiveResponseMessage?.nativeFlowResponseMessage?.paramsJson) {
-        try {
-          const params = JSON.parse(m.message.interactiveResponseMessage.nativeFlowResponseMessage.paramsJson);
-          botonId = params.id;
-        } catch(e) {}
-      }
-      // Si el usuario escribió el id como texto, también sirve
-      if(!botonId && texto.startsWith('si_delivery')) botonId = 'si_delivery';
-
+      const texto = (m.message.conversation || m.message.extendedTextMessage?.text || '').trim();
       const jidLid = m.key.remoteJid;
       const jidPn = m.key.remoteJidAlt || m.key.remoteJid;
       const numeroReal = jidPn.split('@')[0];
@@ -142,59 +103,80 @@ async function start() {
       const adminPn = '59163604338@s.whatsapp.net';
       const esGrupo = jidLid.endsWith('@g.us');
       const nombre = m.pushName || 'Usuario';
+      const t = texto.toLowerCase();
 
-      if(botonId && esGrupo) {
-        if(botonId.startsWith('cerrar_inicio_')) {
-          const id = botonId.replace('cerrar_inicio_', '');
-          await enviarBotones(sock, jidLid, `¿Seguro que quieres cerrar el Ticket #${id}? Se borrará el grupo.`, [
-            { id: `confirmar_cerrar_${id}`, texto: '✅ Sí, cerrar' },
-            { id: `cancelar_cerrar_${id}`, texto: '❌ No, seguir' }
-          ]);
+      // === EN GRUPO: RESPUESTAS CON NUMEROS ===
+      if(esGrupo) {
+        // Cerrar con 0
+        if(texto === '0') {
+          let idTicket = null;
+          for(let id in tickets) { if(tickets[id].grupoId === jidLid) idTicket = id; }
+          if(idTicket) {
+            await sock.sendMessage(jidLid, { text: `¿Seguro que quieres cerrar el Ticket #${idTicket}? Se borrará el grupo.\n\nResponde:\n*1* - Sí, cerrar ✅\n*2* - No, seguir ❌` });
+            tickets[idTicket].esperandoConfirmarCerrar = true;
+          }
           return;
         }
-        if(botonId.startsWith('confirmar_cerrar_')) {
-          const id = botonId.replace('confirmar_cerrar_', '');
-          await cerrarTicketDefinitivo(sock, jidLid, id, adminPn);
+        // Confirmar cerrar del inicio con 1
+        if(texto === '1') {
+          let idTicket = null;
+          for(let id in tickets) { if(tickets[id].grupoId === jidLid) idTicket = id; }
+          if(idTicket && tickets[idTicket].esperandoConfirmarCerrar) {
+            await cerrarTicketDefinitivo(sock, jidLid, idTicket, adminPn);
+            return;
+          }
+          if(idTicket && tickets[idTicket].esperandoCerrarAdmin) {
+            await cerrarTicketDefinitivo(sock, jidLid, idTicket, adminPn);
+            return;
+          }
+        }
+        if(texto === '2') {
+          let idTicket = null;
+          for(let id in tickets) { if(tickets[id].grupoId === jidLid) idTicket = id; }
+          if(idTicket && (tickets[idTicket].esperandoConfirmarCerrar || tickets[idTicket].esperandoCerrarAdmin)) {
+            tickets[idTicket].esperandoConfirmarCerrar = false;
+            tickets[idTicket].esperandoCerrarAdmin = false;
+            await sock.sendMessage(jidLid, { text: `Dale, seguimos con tu pedido 👍` });
+            return;
+          }
+        }
+        // !cerrar del admin
+        if(texto === '!cerrar' && esAdmin) {
+          let idTicket = null;
+          for(let id in tickets) { if(tickets[id].grupoId === jidLid) idTicket = id; }
+          const ticket = tickets[idTicket];
+          if(ticket) {
+            ticket.esperandoCerrarAdmin = true;
+            await sock.sendMessage(jidLid, { text: `@${ticket.numero} ¿Ya recibiste tu pedido? Si es así cierra el ticket 👇\n\nResponde:\n*1* - Sí, cerrar ✅\n*2* - No ❌`, mentions: [ticket.jid] });
+          }
           return;
         }
-        if(botonId.startsWith('cancelar_cerrar_')) {
-          await sock.sendMessage(jidLid, { text: `Dale, seguimos con tu pedido 👍` });
-          return;
-        }
-        if(botonId.startsWith('si_cerrar_')) {
-          const id = botonId.replace('si_cerrar_', '');
-          await cerrarTicketDefinitivo(sock, jidLid, id, adminPn);
-          return;
-        }
-        if(botonId.startsWith('no_cerrar_')) {
-          await sock.sendMessage(jidLid, { text: `Dale, seguimos con tu pedido. Cuando ya lo recibas, dime y lo cerramos 👍` });
+        return;
+      }
+
+      // === EN PRIVADO ADMIN: responde 1 para agarrar el ultimo ticket pendiente ===
+      if(!esGrupo && esAdmin && texto === '1') {
+        // Busca el ultimo ticket pendiente
+        let ultimo = null;
+        for(let id in tickets) { if(tickets[id].pendienteAdmin) ultimo = tickets[id]; }
+        if(ultimo) {
+          ultimo.pendienteAdmin = false;
+          await meterAdminAlGrupo(sock, ultimo.grupoId, ultimo, adminPn, jidLid);
           return;
         }
       }
 
-      if(botonId && !esGrupo) {
-        if(botonId === 'si_delivery') { await crearTicket(sock, jidLid, jidPn, nombre, numeroReal, adminPn); return; }
-        if(botonId === 'no_delivery') { await enviarBotonAhoraNecesito(sock, jidLid); return; }
-        if(botonId === 'ahora_necesito') { await enviarPreguntaDelivery(sock, jidLid); return; }
-        if(botonId.startsWith('responder_') && esAdmin) {
-          const id = botonId.replace('responder_', '');
-          const ticket = tickets[id];
-          if(!ticket || !ticket.grupoId) { await sock.sendMessage(jidLid, { text: `No encontre el grupo del ticket #${id}.` }); return; }
-          await meterAdminAlGrupo(sock, ticket.grupoId, ticket, adminPn, jidLid);
-          return;
-        }
-      }
-
+      // === EN PRIVADO CLIENTE ===
       if(!esGrupo && !esAdmin) {
-        const t = texto.toLowerCase().trim();
         if(t === 'hola' || t === 'buenas' || t === 'buenos dias' || t === 'buenas tardes' || t === 'buenas noches' || t === 'holaa') {
           await enviarPreguntaDelivery(sock, jidLid);
           return;
         }
-        // RESPALDO: si el cliente escribe 1 o 2 porque no le salen botones
         if(t === '1' || t === 'si' || t === 'sí') { await crearTicket(sock, jidLid, jidPn, nombre, numeroReal, adminPn); return; }
         if(t === '2' || t === 'no') { await enviarBotonAhoraNecesito(sock, jidLid); return; }
+        if(t === '3' || t === 'ahora necesito un delivery') { await enviarPreguntaDelivery(sock, jidLid); return; }
       }
+
       if(texto.startsWith('!ticket') && !esAdmin && !esGrupo) {
         await crearTicket(sock, jidLid, jidPn, nombre, numeroReal, adminPn);
       }
@@ -202,18 +184,10 @@ async function start() {
         const id = texto.trim().split(' ')[1];
         const ticket = tickets[id];
         if(!ticket || !ticket.grupoId) { await sock.sendMessage(jidLid, { text: `No encontre el ticket #${id}.` }); return; }
+        ticket.pendienteAdmin = false;
         await meterAdminAlGrupo(sock, ticket.grupoId, ticket, adminPn, jidLid);
       }
-      if(texto.trim() === '!cerrar' && esGrupo && esAdmin) {
-        let idTicket = null;
-        for(let id in tickets) { if(tickets[id].grupoId === jidLid) idTicket = id; }
-        const ticket = tickets[idTicket];
-        await enviarBotones(sock, jidLid, `@${ticket ? ticket.numero : ''} ¿Ya recibiste tu pedido? Si es así cierra el ticket 👇`, [
-          { id: `si_cerrar_${idTicket}`, texto: '✅ Sí, cerrar' },
-          { id: `no_cerrar_${idTicket}`, texto: '❌ No' }
-        ]);
-        return;
-      }
+
     } catch(e) { console.log('Error: ' + e.message); }
   });
 }
