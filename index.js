@@ -41,11 +41,10 @@ async function cerrarTicketDefinitivo(sock, grupoId, idTicket, adminPn) {
       try {
         const meta = await sock.groupMetadata(grupoId);
         for(let p of meta.participants.map(x => x.id)) {
-          if(!p.includes('75144764') && p !== adminPn) {
+          if(!p.includes('67890700') && p !== adminPn) {
             try { await sock.groupParticipantsUpdate(grupoId, [p], 'remove'); } catch(e) {}
           }
         }
-        // Saca al admin tambien y el BOT sale
         try { await sock.groupParticipantsUpdate(grupoId, [adminPn], 'remove'); } catch(e) {}
         try { await sock.groupLeave(grupoId); } catch(e) {}
         delete tickets[idTicket];
@@ -60,8 +59,6 @@ async function meterAdminAlGrupo(sock, grupoId, ticket, adminPn, adminJid) {
     await sock.groupParticipantsUpdate(grupoId, [adminPn], 'add');
     await sock.groupParticipantsUpdate(grupoId, [adminPn], 'promote');
     await sock.sendMessage(grupoId, { text: `@${ticket.numero} ya llego tu delivery, dile cual es tu pedido.`, mentions: [ticket.jid] });
-
-    // MENSAJE INICIAL PARA CERRAR SI SE EQUIVOCO
     await sock.sendMessage(grupoId, {
       text: `Si no quisiste abrir ticket, puedes cerrarlo aquí 👇`,
       footer: 'Delivery Bot',
@@ -70,7 +67,6 @@ async function meterAdminAlGrupo(sock, grupoId, ticket, adminPn, adminJid) {
       ],
       headerType: 1
     });
-
     let linkGrupo = '';
     try {
       const invite = await sock.groupInviteCode(grupoId);
@@ -135,9 +131,7 @@ async function start() {
       const nombre = m.pushName || 'Usuario';
       const botonId = m.message.buttonsResponseMessage?.selectedButtonId || m.message.templateButtonReplyMessage?.selectedId;
 
-      // === BOTONES EN GRUPO ===
       if(botonId && esGrupo) {
-        // 1. Cliente le da a Cerrar ticket del inicio
         if(botonId.startsWith('cerrar_inicio_')) {
           const id = botonId.replace('cerrar_inicio_', '');
           await sock.sendMessage(jidLid, {
@@ -151,7 +145,6 @@ async function start() {
           });
           return;
         }
-        // 2. Confirmar cerrar desde el inicio
         if(botonId.startsWith('confirmar_cerrar_')) {
           const id = botonId.replace('confirmar_cerrar_', '');
           const ticket = tickets[id];
@@ -162,7 +155,6 @@ async function start() {
           await sock.sendMessage(jidLid, { text: `Dale, seguimos con tu pedido 👍` });
           return;
         }
-        // 3. Cliente responde a !cerrar del admin
         if(botonId.startsWith('si_cerrar_')) {
           const id = botonId.replace('si_cerrar_', '');
           await cerrarTicketDefinitivo(sock, jidLid, id, adminPn);
@@ -174,7 +166,6 @@ async function start() {
         }
       }
 
-      // === BOTONES EN PRIVADO ===
       if(botonId && !esGrupo) {
         if(botonId === 'si_delivery') { await crearTicket(sock, jidLid, jidPn, nombre, numeroReal, adminPn); return; }
         if(botonId === 'no_delivery') { await enviarBotonAhoraNecesito(sock, jidLid); return; }
@@ -204,13 +195,10 @@ async function start() {
         if(!ticket || !ticket.grupoId) { await sock.sendMessage(jidLid, { text: `No encontre el ticket #${id}.` }); return; }
         await meterAdminAlGrupo(sock, ticket.grupoId, ticket, adminPn, jidLid);
       }
-
-      // === !cerrar NUEVO: pregunta al cliente ===
       if(texto.trim() === '!cerrar' && esGrupo && esAdmin) {
         let idTicket = null;
         for(let id in tickets) { if(tickets[id].grupoId === jidLid) idTicket = id; }
         const ticket = tickets[idTicket];
-        const nombreCliente = ticket ? ticket.nombre : 'cliente';
         await sock.sendMessage(jidLid, {
           text: `@${ticket ? ticket.numero : ''} ¿Ya recibiste tu pedido? Si es así cierra el ticket 👇`,
           footer: 'Delivery Bot',
@@ -223,7 +211,6 @@ async function start() {
         });
         return;
       }
-
     } catch(e) { console.log('Error: ' + e.message); }
   });
 }
