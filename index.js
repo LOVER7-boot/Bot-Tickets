@@ -33,8 +33,9 @@ async function start() {
 
   sock.ev.on('group-participants.update', async (u) => {
     try {
-      const admin = '59163604338@s.whatsapp.net';
-      if(u.action === 'add' && u.participants.includes(admin)) {
+      const adminPn = '59163604338';
+      const esAdminEntrando = u.participants.some(p => p.includes(adminPn)) || u.participantsAlt?.some(p => p.includes(adminPn));
+      if(u.action === 'add' && esAdminEntrando) {
         const grupoId = u.id;
         let ticketEncontrado = null;
         for(let id in tickets) { if(tickets[id].grupoId === grupoId) ticketEncontrado = tickets[id]; }
@@ -50,29 +51,32 @@ async function start() {
       const m = messages[0];
       if(!m.message || m.key.fromMe) return;
       const texto = m.message.conversation || m.message.extendedTextMessage?.text || '';
-      const grupoId = m.key.remoteJid;
+      const jidReal = m.key.remoteJid;
+      const jidAlt = m.key.remoteJidAlt || '';
+      const numeroReal = (jidAlt || jidReal).split('@')[0];
+      const esAdmin = jidReal.includes('59163604338') || jidAlt.includes('59163604338');
+      const grupoId = jidReal;
       const admin = '59163604338@s.whatsapp.net';
-      const esAdmin = grupoId === admin;
 
       if(texto.startsWith('!ticket') && !esAdmin) {
         const nombre = m.pushName || 'Usuario';
-        const numeroCliente = m.key.remoteJid.split('@')[0];
         const motivoTexto = texto.replace('!ticket','').trim().toLowerCase();
         let motivo = 'Quiere hacer un pedido, si estas disponible escribeme.';
         if(motivoTexto.includes('delivery')) motivo = 'Quiere hacer un pedido de DELIVERY, si estas disponible escribeme.';
         if(motivoTexto && !motivoTexto.includes('delivery')) motivo = motivoTexto;
         const idTicket = contador++;
         try {
-          const grupo = await sock.groupCreate(`Ticket #${idTicket} - ${nombre}`, [m.key.remoteJid]);
+          const grupo = await sock.groupCreate(`Ticket #${idTicket} - ${nombre}`, [jidReal]);
           const invite = await sock.groupInviteCode(grupo.id);
           const link = 'https://chat.whatsapp.com/' + invite;
-          tickets[idTicket] = { jid: m.key.remoteJid, nombre: nombre, numero: numeroCliente, grupoId: grupo.id, link: link };
+          tickets[idTicket] = { jid: jidReal, nombre: nombre, numero: numeroReal, grupoId: grupo.id, link: link };
           await sock.sendMessage(grupo.id, { text: `Hola ${nombre}, tu ticket #${idTicket} fue creado.\n\nVe pensando en tu pedido mientras llega el que te atendera. En un momento entra a atenderte.` });
-          await sock.sendMessage(admin, { text: `🚨 NUEVO TICKET #${idTicket}\nCliente: ${nombre}\nNumero: ${numeroCliente}\nMotivo: ${motivo}\n\nPara atenderlo, solo escribe:\n!responder ${idTicket}` });
+          await sock.sendMessage(admin, { text: `🚨 NUEVO TICKET #${idTicket}\nCliente: ${nombre}\nNumero: ${numeroReal}\nMotivo: ${motivo}\n\nPara atenderlo, solo escribe:\n!responder ${idTicket}` });
           await sock.sendMessage(grupoId, { text: `Listo ${nombre}, tu ticket #${idTicket} fue creado. Revisa tus grupos, ve pensando en tu pedido mientras llega el que te atendera.` });
         } catch(e) {
-          tickets[idTicket] = { jid: m.key.remoteJid, nombre: nombre, numero: numeroCliente, grupoId: null };
-          await sock.sendMessage(admin, { text: `🚨 NUEVO TICKET #${idTicket}\nCliente: ${nombre}\nNumero: ${numeroCliente}\nMotivo: ${motivo}\n\nPara atenderlo, solo escribe:\n!responder ${idTicket}` });
+          console.log('No se pudo crear grupo: ' + e.message);
+          tickets[idTicket] = { jid: jidReal, nombre: nombre, numero: numeroReal, grupoId: null };
+          await sock.sendMessage(admin, { text: `🚨 NUEVO TICKET #${idTicket}\nCliente: ${nombre}\nNumero: ${numeroReal}\nMotivo: ${motivo}\n\nPara atenderlo, solo escribe:\n!responder ${idTicket}` });
           await sock.sendMessage(grupoId, { text: `Listo ${nombre}, tu ticket #${idTicket} fue creado. Ve pensando en tu pedido mientras llega el que te atendera.` });
         }
       }
