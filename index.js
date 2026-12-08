@@ -41,8 +41,9 @@ async function start() {
       const numeroReal = jidPn.split('@')[0];
       const esAdmin = jidLid.includes('59163604338') || jidPn.includes('59163604338');
       const adminPn = '59163604338@s.whatsapp.net';
+      const esGrupo = jidLid.endsWith('@g.us');
 
-      if(texto.startsWith('!ticket') && !esAdmin) {
+      if(texto.startsWith('!ticket') && !esAdmin && !esGrupo) {
         const nombre = m.pushName || 'Usuario';
         const motivoTexto = texto.replace('!ticket','').trim().toLowerCase();
         let motivo = 'Quiere hacer un pedido, si estas disponible escribeme.';
@@ -56,14 +57,13 @@ async function start() {
           await sock.sendMessage(adminPn, { text: `🚨 NUEVO TICKET #${idTicket}\nCliente: ${nombre}\nNumero: ${numeroReal}\nMotivo: ${motivo}\n\nPara entrar al grupo y atenderlo, solo escribe:\n!responder ${idTicket}` });
           await sock.sendMessage(jidLid, { text: `Listo ${nombre}, tu ticket #${idTicket} fue creado. Revisa tus grupos, ve pensando en tu pedido mientras llega el que te atendera.` });
         } catch(e) {
-          console.log('Fallo crear grupo: ' + e.message);
           tickets[idTicket] = { jid: jidLid, jidPn: jidPn, nombre: nombre, numero: numeroReal, grupoId: null };
           await sock.sendMessage(adminPn, { text: `🚨 NUEVO TICKET #${idTicket}\nCliente: ${nombre}\nNumero: ${numeroReal}\nMotivo: ${motivo}\n\nPara atenderlo, escribe:\n!responder ${idTicket}` });
           await sock.sendMessage(jidLid, { text: `Listo ${nombre}, tu ticket #${idTicket} fue creado. Ve pensando en tu pedido mientras llega el que te atendera.` });
         }
       }
 
-      if(texto.startsWith('!responder') && esAdmin) {
+      if(texto.startsWith('!responder') && esAdmin && !esGrupo) {
         const partes = texto.trim().split(' ');
         const id = partes[1];
         const ticket = tickets[id];
@@ -72,7 +72,7 @@ async function start() {
           return;
         }
         if(!ticket.grupoId) {
-          await sock.sendMessage(jidLid, { text: `El ticket #${id} no tiene grupo, no puedo meterte.` });
+          await sock.sendMessage(jidLid, { text: `El ticket #${id} no tiene grupo.` });
           return;
         }
         try {
@@ -80,13 +80,28 @@ async function start() {
           await sock.sendMessage(ticket.grupoId, { text: `@${ticket.numero} ya llego tu delivery, dile cual es tu pedido.`, mentions: [ticket.jid] });
           await sock.sendMessage(jidLid, { text: `Listo, ya te meti al grupo Ticket #${id} - ${ticket.nombre}. Entra a atenderlo.` });
         } catch(e) {
-          console.log('Fallo meter admin: ' + e.message);
-          await sock.sendMessage(jidLid, { text: `No pude meterte automatico (${e.message}). Te mando el link, entra con el:` });
-          try {
-            const invite = await sock.groupInviteCode(ticket.grupoId);
-            await sock.sendMessage(jidLid, { text: 'https://chat.whatsapp.com/' + invite });
-          } catch(e2) {}
+          await sock.sendMessage(jidLid, { text: `No pude meterte automatico. Entra con el link:` });
+          const invite = await sock.groupInviteCode(ticket.grupoId);
+          await sock.sendMessage(jidLid, { text: 'https://chat.whatsapp.com/' + invite });
         }
+      }
+
+      if(texto.trim() === '!cerrar' && esGrupo && esAdmin) {
+        let idTicket = null;
+        for(let id in tickets) { if(tickets[id].grupoId === jidLid) idTicket = id; }
+        await sock.sendMessage(jidLid, { text: `✅ Ticket #${idTicket || ''} cerrado. Gracias por tu pedido! El grupo se cerrara en 5 segundos.` });
+        setTimeout(async () => {
+          try {
+            const meta = await sock.groupMetadata(jidLid);
+            const participantes = meta.participants.map(p => p.id);
+            for(let p of participantes) {
+              if(p !== adminPn && !p.includes('75144764')) {
+                try { await sock.groupParticipantsUpdate(jidLid, [p], 'remove'); } catch(e) {}
+              }
+            }
+            await sock.sendMessage(jidLid, { text: 'Ticket cerrado.' });
+          } catch(e) {}
+        }, 5000);
       }
     } catch(e) {
       console.log('Error en mensaje: ' + e.message);
